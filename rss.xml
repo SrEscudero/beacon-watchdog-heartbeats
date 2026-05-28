@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>SrEscudero Developer Notes</title>
+    <link>https://srescudero.github.io/beacon-watchdog-heartbeats/</link>
+    <description>Developer tutorials and reproducible agent infrastructure notes.</description>
+    <language>en-us</language>
+    <lastBuildDate>Thu, 28 May 2026 01:40:00 +0000</lastBuildDate>
+    <item>
+      <title>Beacon for AI Agents: Signed Heartbeats and Watchdog Checks</title>
+      <link>https://srescudero.github.io/beacon-watchdog-heartbeats/</link>
+      <guid>https://srescudero.github.io/beacon-watchdog-heartbeats/</guid>
+      <pubDate>Thu, 28 May 2026 01:40:00 +0000</pubDate>
+      <description>A practical Beacon tutorial for agent identity, local webhook envelopes, watchdog liveness checks, and reproducible validation.</description>
+    </item>
+  </channel>
+</rss>
+

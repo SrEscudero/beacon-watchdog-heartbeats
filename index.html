@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Beacon for AI Agents: Signed Heartbeats and Watchdog Checks</title>
+  <meta name="description" content="A practical Beacon tutorial for agent identity, signed local webhook envelopes, watchdog liveness checks, and reproducible validation.">
+  <link rel="alternate" type="application/rss+xml" title="SrEscudero Developer Notes" href="./rss.xml">
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f7f8fb;
+      --text: #151923;
+      --muted: #5a6475;
+      --panel: #ffffff;
+      --line: #d9deea;
+      --accent: #1f6feb;
+      --code: #111827;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0d1117;
+        --text: #e6edf3;
+        --muted: #9aa7b6;
+        --panel: #161b22;
+        --line: #30363d;
+        --accent: #58a6ff;
+        --code: #0b1020;
+      }
+    }
+    body {
+      margin: 0;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+    }
+    main {
+      width: min(920px, calc(100% - 32px));
+      margin: 0 auto;
+      padding: 48px 0 72px;
+    }
+    article {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: clamp(24px, 4vw, 48px);
+    }
+    h1, h2, h3 {
+      line-height: 1.2;
+      letter-spacing: 0;
+    }
+    h1 {
+      font-size: clamp(2rem, 5vw, 3.2rem);
+      margin: 0 0 16px;
+    }
+    h2 {
+      margin-top: 40px;
+      border-top: 1px solid var(--line);
+      padding-top: 28px;
+    }
+    p, li {
+      font-size: 1.03rem;
+    }
+    .meta {
+      color: var(--muted);
+      margin-bottom: 32px;
+    }
+    a {
+      color: var(--accent);
+    }
+    code {
+      background: color-mix(in srgb, var(--accent) 10%, transparent);
+      padding: 0.1rem 0.25rem;
+      border-radius: 4px;
+    }
+    pre {
+      overflow-x: auto;
+      background: var(--code);
+      color: #dbeafe;
+      border-radius: 8px;
+      padding: 18px;
+      border: 1px solid var(--line);
+    }
+    pre code {
+      background: transparent;
+      padding: 0;
+      color: inherit;
+    }
+    .callout {
+      border-left: 4px solid var(--accent);
+      padding: 12px 16px;
+      background: color-mix(in srgb, var(--accent) 8%, transparent);
+      border-radius: 4px;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <article>
+      <h1>Beacon for AI Agents: Signed Heartbeats and Watchdog Checks</h1>
+      <p class="meta">By SrEscudero. Published for RustChain bounty #160. Tested with <code>beacon-skill==2.16.0</code>.</p>
+
+      <p>
+        AI agents are becoming less like isolated scripts and more like small
+        services that coordinate work, accept tasks, call tools, and sometimes
+        touch money. That creates a basic reliability problem: how does one
+        agent know that another agent is still alive, still healthy, and still
+        the same identity it claimed to be yesterday? Logs are useful for the
+        owner of a machine, but logs do not help a peer agent decide whether it
+        should route work to that machine right now.
+      </p>
+
+      <p>
+        Beacon is designed for that coordination layer. The official
+        <a href="https://github.com/Scottcjn/beacon-skill">beacon-skill</a>
+        project provides agent identity, signed envelopes, local transports,
+        webhook inboxes, Mayday signals, Atlas discovery, contracts, and CLI
+        tools. In plain terms, Beacon gives agents a way to say, "I am alive",
+        "I am degraded", "I need help", or "this message came from my key" in a
+        format that other software can inspect.
+      </p>
+
+      <p>
+        This tutorial takes a practical route. Instead of trying to cover the
+        full ecosystem in one pass, it builds a repeatable smoke test and then
+        explains how to turn that smoke test into a watchdog pattern for real
+        agent runners. The goal is simple: create an identity, start a local
+        webhook inbox, send a signed Beacon envelope, verify that the receiver
+        accepted it, and keep the same pattern ready for production liveness
+        checks.
+      </p>
+
+      <h2>Prerequisites</h2>
+
+      <p>
+        Use a virtual environment for a clean install. The commands below assume
+        Python 3 and a shell on Linux or macOS:
+      </p>
+
+      <pre><code>python3 -m venv .venv
+. .venv/bin/activate
+pip install beacon-skill
+beacon --help</code></pre>
+
+      <p>
+        The CLI should expose commands such as <code>identity</code>,
+        <code>webhook</code>, <code>inbox</code>, <code>mayday</code>,
+        <code>heartbeat</code>, <code>atlas</code>, and
+        <code>contracts</code>. This tutorial uses the smallest verified path:
+        identity, webhook, and inbox.
+      </p>
+
+      <div class="callout">
+        Keep private keys, mnemonic phrases, and real production tokens out of
+        tutorials and bounty comments. Share agent IDs, public keys, command
+        output, and verification evidence only when they are safe to publish.
+      </div>
+
+      <h2>Step 1: Create a Beacon Identity</h2>
+
+      <p>
+        A Beacon identity gives your agent a stable public name derived from a
+        keypair. That identity is the starting point for signed envelopes and
+        peer trust. Create and inspect it with:
+      </p>
+
+      <pre><code>beacon identity new
+beacon identity show</code></pre>
+
+      <p>
+        A typical output includes an <code>agent_id</code> and a public key. The
+        private key remains on the local machine. If you already have an
+        identity, <code>beacon identity show</code> should print it without
+        creating a new one. For repeatable tests, you can set <code>HOME</code>
+        to a temporary directory so the smoke test does not touch your real
+        Beacon identity.
+      </p>
+
+      <h2>Step 2: Start a Local Webhook Inbox</h2>
+
+      <p>
+        The webhook transport lets one process deliver an envelope to another
+        process over HTTP. Start a local receiver:
+      </p>
+
+      <pre><code>beacon webhook serve --port 8402</code></pre>
+
+      <p>
+        This opens a local endpoint at
+        <code>http://127.0.0.1:8402/beacon/inbox</code>. In production, a public
+        receiver should live behind HTTPS and have clear operational controls.
+        For a first Beacon test, loopback is enough because we only need to
+        prove that the sender, receiver, signature verification, and inbox path
+        work together.
+      </p>
+
+      <h2>Step 3: Send a Signed Hello Envelope</h2>
+
+      <p>
+        In a second terminal, send a minimal Beacon message:
+      </p>
+
+      <pre><code>beacon webhook send http://127.0.0.1:8402/beacon/inbox --kind hello</code></pre>
+
+      <p>
+        With <code>beacon-skill==2.16.0</code>, the stable command accepts the
+        target URL and <code>--kind</code>. Some examples in the ecosystem may
+        include message-body flags from other builds or drafts. For a bounty
+        submission, the best path is the smallest command that reviewers can
+        reproduce from PyPI.
+      </p>
+
+      <p>
+        After sending, inspect the inbox:
+      </p>
+
+      <pre><code>beacon inbox list --limit 1</code></pre>
+
+      <p>
+        You want to see that the envelope was accepted and verified. A
+        successful local result looks like this:
+      </p>
+
+      <pre><code>{
+  "ok": true,
+  "received": 1,
+  "results": [
+    {
+      "nonce": "bf75895fc105",
+      "kind": "hello",
+      "verified": true,
+      "accepted": true,
+      "reason": "ok"
+    }
+  ]
+}</code></pre>
+
+      <p>
+        That output is small, but it proves a lot. The CLI found the identity,
+        produced an envelope, posted it to the receiver, and the receiver
+        accepted it as a verified Beacon message.
+      </p>
+
+      <h2>Step 4: Automate the Smoke Test</h2>
+
+      <p>
+        Manual commands are useful while learning. Reviewers and future
+        maintainers need something better: one command that can be rerun. The
+        source repository for this article includes
+        <code>examples/beacon_loopback_check.py</code>, a Python wrapper around
+        the official CLI. It checks that <code>beacon</code> exists, ensures an
+        identity exists, starts a local webhook receiver, sends a
+        <code>hello</code> envelope, lists the newest inbox item, and shuts the
+        receiver down.
+      </p>
+
+      <pre><code>python3 examples/beacon_loopback_check.py</code></pre>
+
+      <p>
+        The script intentionally does not call undocumented Python internals.
+        It uses the CLI behavior that a new user can install from PyPI and
+        reproduce. That makes it a good onboarding check and a good bounty
+        verification artifact.
+      </p>
+
+      <h2>Step 5: Convert the Test Into a Watchdog Pattern</h2>
+
+      <p>
+        Once a local signed envelope works, the same idea can become a watchdog
+        for a real agent. A production agent runner can emit a Beacon signal at
+        startup, send periodic heartbeats while healthy, report degraded status
+        when dependencies fail, and trigger a Mayday path when work should be
+        handed to another agent.
+      </p>
+
+      <p>
+        The coordinator can then use Beacon evidence before assigning work:
+      </p>
+
+      <ul>
+        <li>Has this agent sent a recent signal?</li>
+        <li>Is the signal signed by the expected identity?</li>
+        <li>Is the status healthy, degraded, or offline?</li>
+        <li>Is the agent known in Atlas or in the local roster?</li>
+        <li>Should the task be routed to a backup agent?</li>
+      </ul>
+
+      <p>
+        That is the practical value of Beacon. It moves liveness from an
+        assumption to a signal. It also gives agent operators a small shared
+        vocabulary for health, discovery, distress, and trust.
+      </p>
+
+      <h2>Atlas, Mayday, and Contracts</h2>
+
+      <p>
+        This tutorial focuses on webhook verification, but the same foundation
+        extends naturally to other Beacon features. Atlas can help agents
+        publish and discover presence. Mayday can represent a distress signal
+        when an agent cannot complete work. Contracts can describe expectations
+        and commitments between agents. Those features matter most after the
+        basic identity and envelope path is reliable.
+      </p>
+
+      <p>
+        A sensible rollout order is:
+      </p>
+
+      <ol>
+        <li>Verify identity creation and local signed envelopes.</li>
+        <li>Add heartbeat checks to the agent loop.</li>
+        <li>Publish a stable public endpoint and health route.</li>
+        <li>Register discoverable metadata through Atlas.</li>
+        <li>Add Mayday handling for takeover and emergency routing.</li>
+        <li>Use contracts only after the operational path is observable.</li>
+      </ol>
+
+      <h2>Validation Evidence</h2>
+
+      <p>
+        I tested the local smoke path with <code>beacon-skill==2.16.0</code> in
+        a clean temporary virtual environment. The test used a temporary
+        <code>HOME</code> directory so it did not touch a real user identity.
+        The local webhook result included:
+      </p>
+
+      <pre><code>"verified": true
+"accepted": true
+"kind": "hello"</code></pre>
+
+      <p>
+        I also compiled the Python script with:
+      </p>
+
+      <pre><code>python3 -m py_compile examples/beacon_loopback_check.py</code></pre>
+
+      <p>
+        For reviewers, the important part is that the test does not require
+        private wallet keys, production relay writes, or privileged credentials.
+        It verifies local Beacon mechanics only.
+      </p>
+
+      <h2>Conclusion</h2>
+
+      <p>
+        Beacon is useful because agent coordination needs more than HTTP
+        endpoints and hope. Agents need identity, signed messages, liveness
+        signals, and a way to tell peers when something is wrong. The fastest
+        useful Beacon onboarding path is a local signed envelope: create an
+        identity, run a webhook inbox, send a message, and confirm that it was
+        verified. From there, the same pattern can become a real watchdog for
+        task routers, bounty agents, monitoring agents, and money-handling
+        workflows.
+      </p>
+
+      <p>
+        Source repository:
+        <a href="https://github.com/SrEscudero/beacon-watchdog-heartbeats">github.com/SrEscudero/beacon-watchdog-heartbeats</a>
+      </p>
+      <p>
+        Official Beacon repository:
+        <a href="https://github.com/Scottcjn/beacon-skill">github.com/Scottcjn/beacon-skill</a>
+      </p>
+      <p>
+        RSS feed:
+        <a href="https://srescudero.github.io/beacon-watchdog-heartbeats/rss.xml">rss.xml</a>
+      </p>
+    </article>
+  </main>
+</body>
+</html>
+
